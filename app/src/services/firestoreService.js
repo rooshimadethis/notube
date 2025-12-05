@@ -33,6 +33,7 @@ const toAlternativeObject = (data) => {
     alt.setUrl(data.url);
     alt.setDescription(data.description);
     alt.setCategory(data.category);
+    alt.setBypassPaywall(data.bypassPaywall || false);
     return alt.toObject();
 };
 

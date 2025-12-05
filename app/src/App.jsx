@@ -43,6 +43,7 @@ function App() {
   const [deleteModal, setDeleteModal] = useState({ show: false, alternative: null });
   const [syncModal, setSyncModal] = useState({ show: false, localItems: [], cloudItems: [] });
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [storageLoaded, setStorageLoaded] = useState(false);
   const { currentUser, logout } = useAuth();
   const longPressTimer = useRef(null);
   const hasInitializedSync = useRef(false);
@@ -74,17 +75,19 @@ function App() {
           setLocalItems(defaultAlternatives);
           chrome.storage.local.set({ localItems: defaultAlternatives });
         }
+        setStorageLoaded(true);
       });
     } else {
       // Fallback for non-Chrome environments (dev)
       setLocalItems(defaultAlternatives);
+      setStorageLoaded(true);
     }
   }, []);
 
   // Sync with Firestore when user logs in
   useEffect(() => {
     async function syncFromCloud() {
-      if (currentUser && !hasInitializedSync.current) {
+      if (currentUser && storageLoaded && !hasInitializedSync.current) {
         hasInitializedSync.current = true;
 
         try {
@@ -126,13 +129,13 @@ function App() {
       }
     }
 
-    if (currentUser) {
+    if (currentUser && storageLoaded) {
       syncFromCloud();
-    } else {
+    } else if (!currentUser) {
       // Reset sync flag when user logs out
       hasInitializedSync.current = false;
     }
-  }, [currentUser, localItems]);
+  }, [currentUser, localItems, storageLoaded]);
 
   const handleSyncChoice = async (choice) => {
     const { localItems: local, cloudItems: cloud } = syncModal;
