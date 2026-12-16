@@ -1,6 +1,71 @@
-import { doc, setDoc, getDoc, arrayUnion, arrayRemove } from 'firebase/firestore';
+import { doc, setDoc, getDoc, arrayUnion, arrayRemove, runTransaction } from 'firebase/firestore';
 import { db } from '../firebase';
 import { Alternative } from '@rooshi/notube-shared';
+
+const MAX_SAVED_ARTICLES = 200;
+
+const parseSavedAt = (value) => {
+    if (typeof value === 'string') {
+        const ms = Date.parse(value);
+        if (!Number.isNaN(ms)) return new Date(ms).toISOString();
+    }
+    if (value && typeof value.toDate === 'function') {
+        return value.toDate().toISOString();
+    }
+    return new Date().toISOString();
+};
+
+const normalizeSavedArticle = (data) => {
+    if (!data || typeof data.url !== 'string') return null;
+    const url = data.url.trim();
+    if (!url) return null;
+
+    let fallbackSource = 'Saved';
+    try {
+        fallbackSource = new URL(url).hostname.replace(/^www\./, '') || 'Saved';
+    } catch {
+        // Keep default fallback
+    }
+
+    const title = typeof data.title === 'string' && data.title.trim()
+        ? data.title.trim()
+        : url;
+    const description = typeof data.description === 'string'
+        ? data.description.trim().slice(0, 280)
+        : '';
+    const source = typeof data.source === 'string' && data.source.trim()
+        ? data.source.trim()
+        : fallbackSource;
+    const imageUrl = typeof data.imageUrl === 'string' && data.imageUrl.trim()
+        ? data.imageUrl.trim()
+        : null;
+
+    return {
+        url,
+        title,
+        description,
+        source,
+        imageUrl,
+        savedAt: parseSavedAt(data.savedAt),
+        read: Boolean(data.read),
+    };
+};
+
+const capSavedArticles = (list) => {
+    const unread = [];
+    const read = [];
+    for (const item of list) {
+        if (item.read) {
+            read.push(item);
+        } else {
+            unread.push(item);
+        }
+    }
+    const remainingSlots = Math.max(0, MAX_SAVED_ARTICLES - unread.length);
+    const trimmed = [...unread, ...read.slice(0, remainingSlots)];
+    trimmed.sort((a, b) => Date.parse(b.savedAt) - Date.parse(a.savedAt));
+    return trimmed;
+};
 
 /**
  * Validates that an Alternative has all required fields
@@ -149,4 +214,82 @@ export const removeAlternative = async (userId, alternative) => {
         console.error('Error removing alternative from Firestore:', error);
         throw error;
     }
+};
+
+export const saveArticle = async (userId, articleData) => {
+    if (!userId) throw new Error('Must be signed in to save articles');
+
+    const normalized = normalizeSavedArticle({
+        ...articleData,
+        savedAt: new Date().toISOString(),
+        read: false,
+    });
+    if (!normalized) {
+        throw new Error('Invalid article URL');
+    }
+
+    const userDocRef = doc(db, 'users', userId);
+    return runTransaction(db, async (transaction) => {
+        const docSnap = await transaction.get(userDocRef);
+        const rawExisting = docSnap.exists() ? (docSnap.data().savedArticles || []) : [];
+        const existing = Array.isArray(rawExisting)
+            ? rawExisting.map(normalizeSavedArticle).filter(Boolean)
+            : [];
+
+        const previous = existing.find((item) => item.url === normalized.url) || null;
+        const filtered = existing.filter((item) => item.url !== normalized.url);
+        const next = capSavedArticles([normalized, ...filtered]);
+
+        transaction.set(userDocRef, {
+            savedArticles: next,
+            lastUpdated: new Date(),
+        }, { merge: true });
+
+        return {
+            article: normalized,
+            previous,
+            alreadyExisted: Boolean(previous),
+        };
+    });
+};
+
+export const removeSavedArticle = async (userId, url) => {
+    if (!userId || !url) return;
+
+    const userDocRef = doc(db, 'users', userId);
+    await runTransaction(db, async (transaction) => {
+        const docSnap = await transaction.get(userDocRef);
+        const rawExisting = docSnap.exists() ? (docSnap.data().savedArticles || []) : [];
+        const existing = Array.isArray(rawExisting)
+            ? rawExisting.map(normalizeSavedArticle).filter(Boolean)
+            : [];
+        const next = existing.filter((item) => item.url !== url);
+
+        transaction.set(userDocRef, {
+            savedArticles: next,
+            lastUpdated: new Date(),
+        }, { merge: true });
+    });
+};
+
+export const restoreSavedArticle = async (userId, previousArticle) => {
+    if (!userId) return;
+    const normalized = normalizeSavedArticle(previousArticle);
+    if (!normalized) return;
+
+    const userDocRef = doc(db, 'users', userId);
+    await runTransaction(db, async (transaction) => {
+        const docSnap = await transaction.get(userDocRef);
+        const rawExisting = docSnap.exists() ? (docSnap.data().savedArticles || []) : [];
+        const existing = Array.isArray(rawExisting)
+            ? rawExisting.map(normalizeSavedArticle).filter(Boolean)
+            : [];
+        const filtered = existing.filter((item) => item.url !== normalized.url);
+        const next = capSavedArticles([normalized, ...filtered]);
+
+        transaction.set(userDocRef, {
+            savedArticles: next,
+            lastUpdated: new Date(),
+        }, { merge: true });
+    });
 };

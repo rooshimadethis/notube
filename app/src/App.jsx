@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { generateDescription } from './groqApi';
 import { useAuth } from './contexts/AuthContext';
 import AuthModal from './components/AuthModal';
+import QuickSaveToast from './components/QuickSaveToast';
 import { saveUserAlternatives, getUserAlternatives, mergeAlternatives, addAlternative, removeAlternative } from './services/firestoreService';
 import { Alternative } from '@rooshi/notube-shared';
 import defaultAlternatives from '@rooshi/notube-shared/default_alternatives.json';
@@ -35,7 +36,7 @@ const areAlternativesEqual = (list1, list2) => {
 
 
 
-function App() {
+function SavedSitesPanel() {
   const [localItems, setLocalItems] = useState([]);
   const [allAlternatives, setAllAlternatives] = useState([]);
   const [newlyAdded, setNewlyAdded] = useState(null);
@@ -492,6 +493,14 @@ function App() {
       />
     </div>
   );
+}
+
+function App() {
+  const isQuickSave = new URLSearchParams(window.location.search).get('mode') === 'quickSave';
+  if (isQuickSave) {
+    return <QuickSaveToast />;
+  }
+  return <SavedSitesPanel />;
 }
 
 export default App;

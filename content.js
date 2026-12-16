@@ -1,62 +1,217 @@
-let iframe = null;
+(() => {
+  if (window.__notubeContentLoaded) return;
+  window.__notubeContentLoaded = true;
 
-function createIframe() {
-  iframe = document.createElement('iframe');
-  iframe.id = 'notube-popup-iframe'; // Add an ID for easier identification
-  iframe.style.position = 'fixed';
-  iframe.style.top = '20px';
-  iframe.style.right = '20px';
-  iframe.style.width = '420px';
-  iframe.style.height = '600px';
-  iframe.style.zIndex = '9999';
-  iframe.style.backgroundColor = 'white'; // Explicitly set background to white
-  iframe.style.borderRadius = '15px'; // Rounded corners
-  iframe.style.boxShadow = '0 10px 20px rgba(0, 0, 0, 0.2)'; // 3D shadow
-  iframe.src = chrome.runtime.getURL('app/dist/index.html') +
-    '?t=' + Date.now() +
-    '&currentUrl=' + encodeURIComponent(window.location.href) +
-    '&currentTitle=' + encodeURIComponent(document.title);
+  let iframe = null;
+  let currentMode = null;
+  let pendingArticle = null;
+  let outsideClickHandler = null;
 
-  document.body.appendChild(iframe);
-
-  // Add event listener to close the iframe when clicking outside of it
-  document.addEventListener('click', (event) => {
-    if (iframe && !iframe.contains(event.target)) {
-      iframe.remove();
-      iframe = null;
+  function getMetaContent(selectors) {
+    for (const selector of selectors) {
+      const el = document.querySelector(selector);
+      const value = el?.getAttribute('content')?.trim();
+      if (value) return value;
     }
-  });
-}
-
-function toggleIframe() {
-  if (iframe) {
-    iframe.remove();
-    iframe = null;
-  } else {
-    createIframe();
+    return '';
   }
-}
 
-// Automatic display on page load (only on YouTube)
-if (window.location.hostname.includes('youtube.com')) {
-  setTimeout(() => {
-    createIframe();
-  }, 1000);
-}
-
-// Listen for messages from the background script to toggle the iframe
-chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  if (request.action === 'togglePopup') {
-    toggleIframe();
+  function normalizeWhitespace(text) {
+    return (text || '').replace(/\s+/g, ' ').trim();
   }
-});
 
-// Listen for messages from the iframe to close itself
-window.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'CLOSE_NOTUBE_POPUP') {
+  function truncateText(text, maxLength) {
+    const clean = normalizeWhitespace(text);
+    if (clean.length <= maxLength) return clean;
+    return clean.slice(0, maxLength - 1).trimEnd() + '…';
+  }
+
+  function resolveHttpUrl(rawUrl, baseUrl) {
+    if (!rawUrl) return null;
+    try {
+      const parsed = new URL(rawUrl, baseUrl);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.href;
+      }
+    } catch {
+      // Ignore malformed URLs
+    }
+    return null;
+  }
+
+  function extractPageArticle(overrideArticle) {
+    if (overrideArticle && overrideArticle.url) {
+      let source = 'Saved';
+      try {
+        source = new URL(overrideArticle.url).hostname.replace(/^www\./, '') || 'Saved';
+      } catch {
+        // Fallback to 'Saved'
+      }
+      return {
+        url: overrideArticle.url,
+        title: normalizeWhitespace(overrideArticle.title) || overrideArticle.url,
+        description: '',
+        source,
+        imageUrl: null,
+      };
+    }
+
+    const url = window.location.href;
+    const title =
+      normalizeWhitespace(
+        getMetaContent(['meta[property="og:title"]', 'meta[name="twitter:title"]']) ||
+          document.title ||
+          window.location.hostname
+      ) || url;
+
+    const description = truncateText(
+      getMetaContent([
+        'meta[property="og:description"]',
+        'meta[name="description"]',
+        'meta[name="twitter:description"]',
+      ]),
+      280
+    );
+
+    const rawImage = getMetaContent([
+      'meta[property="og:image"]',
+      'meta[name="twitter:image"]',
+    ]);
+    const imageUrl = resolveHttpUrl(rawImage, url);
+
+    const source =
+      normalizeWhitespace(
+        getMetaContent([
+          'meta[property="og:site_name"]',
+          'meta[name="application-name"]',
+        ])
+      ) ||
+      window.location.hostname.replace(/^www\./, '') ||
+      'Saved';
+
+    return {
+      url,
+      title,
+      description,
+      source,
+      imageUrl,
+    };
+  }
+
+  function closeIframe() {
+    if (outsideClickHandler) {
+      document.removeEventListener('click', outsideClickHandler);
+      outsideClickHandler = null;
+    }
     if (iframe) {
       iframe.remove();
       iframe = null;
     }
+    currentMode = null;
+    pendingArticle = null;
   }
-});
+
+  function openIframe({ mode, article = null }) {
+    closeIframe();
+
+    currentMode = mode;
+    pendingArticle = article;
+
+    iframe = document.createElement('iframe');
+    iframe.id = 'notube-popup-iframe';
+    iframe.style.position = 'fixed';
+    iframe.style.zIndex = '2147483647';
+    iframe.style.border = 'none';
+    iframe.style.boxShadow = '0 12px 32px rgba(0, 0, 0, 0.35)';
+
+    const baseUrl = chrome.runtime.getURL('app/dist/index.html');
+    if (mode === 'quickSave') {
+      iframe.style.top = '16px';
+      iframe.style.right = '16px';
+      iframe.style.width = '360px';
+      iframe.style.height = '96px';
+      iframe.style.borderRadius = '14px';
+      iframe.style.backgroundColor = 'transparent';
+      iframe.style.transition = 'width 0.18s ease, height 0.18s ease';
+      iframe.src = `${baseUrl}?mode=quickSave&t=${Date.now()}`;
+    } else {
+      iframe.style.top = '20px';
+      iframe.style.right = '20px';
+      iframe.style.width = '420px';
+      iframe.style.height = '600px';
+      iframe.style.borderRadius = '15px';
+      iframe.style.backgroundColor = '#0f172a';
+      iframe.src =
+        `${baseUrl}?mode=panel&t=${Date.now()}` +
+        `&currentUrl=${encodeURIComponent(window.location.href)}` +
+        `&currentTitle=${encodeURIComponent(document.title)}`;
+
+      outsideClickHandler = (event) => {
+        if (iframe && !iframe.contains(event.target)) {
+          closeIframe();
+        }
+      };
+      document.addEventListener('click', outsideClickHandler);
+    }
+
+    document.body.appendChild(iframe);
+  }
+
+  function togglePanel() {
+    if (iframe && currentMode === 'panel') {
+      closeIframe();
+    } else {
+      openIframe({ mode: 'panel' });
+    }
+  }
+
+  window.addEventListener('message', (event) => {
+    if (!iframe || event.source !== iframe.contentWindow) return;
+    const data = event.data;
+    if (!data || typeof data !== 'object') return;
+
+    if (data.type === 'NOTUBE_READY') {
+      if (pendingArticle && iframe.contentWindow) {
+        const targetOrigin = new URL(iframe.src).origin;
+        iframe.contentWindow.postMessage(
+          { type: 'NOTUBE_ARTICLE_PAYLOAD', article: pendingArticle },
+          targetOrigin
+        );
+      }
+      return;
+    }
+
+    if (data.type === 'RESIZE_NOTUBE_POPUP') {
+      if (typeof data.width === 'number') {
+        const clampedWidth = Math.min(460, Math.max(260, Math.round(data.width)));
+        iframe.style.width = `${clampedWidth}px`;
+      }
+      if (typeof data.height === 'number') {
+        const clampedHeight = Math.min(600, Math.max(72, Math.round(data.height)));
+        iframe.style.height = `${clampedHeight}px`;
+      }
+      return;
+    }
+
+    if (data.type === 'CLOSE_NOTUBE_POPUP') {
+      closeIframe();
+    }
+  });
+
+  chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request?.action === 'saveCurrentArticle') {
+      const article = extractPageArticle(request.overrideArticle);
+      openIframe({ mode: 'quickSave', article });
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    if (request?.action === 'openPanel') {
+      togglePanel();
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    return false;
+  });
+})();

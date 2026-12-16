@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 
-export default function AuthModal({ isOpen, onClose }) {
+export default function AuthModal({ isOpen, onClose, onSuccess }) {
     const [isLogin, setIsLogin] = useState(true);
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
@@ -22,7 +22,11 @@ export default function AuthModal({ isOpen, onClose }) {
             } else {
                 await signup(email, password);
             }
-            onClose();
+            if (onSuccess) {
+                onSuccess();
+            } else {
+                onClose();
+            }
         } catch (err) {
             setError('Failed to ' + (isLogin ? 'log in' : 'create an account') + ': ' + err.message);
         }
@@ -35,7 +39,11 @@ export default function AuthModal({ isOpen, onClose }) {
         setLoading(true);
         try {
             await loginWithGoogle();
-            onClose();
+            if (onSuccess) {
+                onSuccess();
+            } else {
+                onClose();
+            }
         } catch (err) {
             setError('Failed to sign in with Google: ' + err.message);
         }
