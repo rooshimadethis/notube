@@ -22,7 +22,7 @@ function sendBackgroundMessage(payload) {
 export default function QuickSaveToast() {
   const { currentUser, loading: authLoading } = useAuth();
   const [article, setArticle] = useState(null);
-  // 'saving' | 'saved' | 'undone' | 'error'
+  // 'saving' | 'saved' | 'undoing' | 'undone' | 'error'
   const [saveState, setSaveState] = useState('saving');
   const [alreadyExisted, setAlreadyExisted] = useState(false);
   const [previousArticle, setPreviousArticle] = useState(null);
@@ -30,6 +30,7 @@ export default function QuickSaveToast() {
   const [retryToken, setRetryToken] = useState(0);
 
   const savedKeyRef = useRef(null);
+  const undoInProgressRef = useRef(false);
   const dismissTimerRef = useRef(null);
   const hoveredRef = useRef(false);
 
@@ -50,7 +51,7 @@ export default function QuickSaveToast() {
 
   const scheduleDismiss = useCallback((delayMs = 4500) => {
     clearDismissTimer();
-    if (hoveredRef.current) return;
+    if (hoveredRef.current || undoInProgressRef.current) return;
     dismissTimerRef.current = setTimeout(() => {
       closeToast(true);
     }, delayMs);
@@ -117,9 +118,12 @@ export default function QuickSaveToast() {
     };
   }, [article, authLoading, currentUser, retryToken, scheduleDismiss]);
 
-  const handleUndo = async () => {
-    if (!currentUser || !article) return;
+  const handleUndo = async (openSavedSites = false) => {
+    if (!currentUser || !article || undoInProgressRef.current) return;
+    undoInProgressRef.current = true;
     clearDismissTimer();
+    setErrorMessage('');
+    setSaveState('undoing');
     try {
       if (previousArticle) {
         await restoreSavedArticle(currentUser.uid, previousArticle);
@@ -127,23 +131,22 @@ export default function QuickSaveToast() {
         await removeSavedArticle(currentUser.uid, article.url);
       }
       sendBackgroundMessage({ action: 'clearBadge' });
+      if (openSavedSites) {
+        // Wait for the rollback before replacing the toast, which unmounts its controls.
+        postToParent({ type: 'OPEN_NOTUBE_SAVED_SITES' });
+        return;
+      }
       setSaveState('undone');
       dismissTimerRef.current = setTimeout(() => {
         closeToast(false);
       }, 1500);
     } catch (err) {
       console.error('Undo failed:', err);
-      setErrorMessage('Could not undo save.');
-      setSaveState('error');
-      postToParent({ type: 'RESIZE_NOTUBE_POPUP', width: 360, height: 116 });
+      setErrorMessage('Could not undo save. Try again.');
+      setSaveState('saved');
+    } finally {
+      undoInProgressRef.current = false;
     }
-  };
-
-  const handleOpenSavedSites = () => {
-    clearDismissTimer();
-    sendBackgroundMessage({ action: 'clearBadge' });
-    // Replace the toast directly so its close message cannot close the new panel.
-    postToParent({ type: 'OPEN_NOTUBE_SAVED_SITES' });
   };
 
   const handleRetry = () => {
@@ -169,12 +172,15 @@ export default function QuickSaveToast() {
     );
   }
 
+  const canAutoDismiss = status === 'saved' && !errorMessage;
+  const isUndoing = status === 'undoing';
+
   return (
     <div
       className="w-screen h-screen bg-slate-900 text-slate-50 border border-white/10 rounded-[14px] px-4 py-3 flex items-center justify-between gap-3 select-none"
       onFocus={clearDismissTimer}
       onBlur={(event) => {
-        if (status === 'saved' && !event.currentTarget.contains(event.relatedTarget)) {
+        if (canAutoDismiss && !event.currentTarget.contains(event.relatedTarget)) {
           scheduleDismiss(2500);
         }
       }}
@@ -184,13 +190,13 @@ export default function QuickSaveToast() {
       }}
       onMouseLeave={(event) => {
         hoveredRef.current = false;
-        if (status === 'saved' && !event.currentTarget.contains(document.activeElement)) {
+        if (canAutoDismiss && !event.currentTarget.contains(document.activeElement)) {
           scheduleDismiss(2500);
         }
       }}
     >
       <div className="flex items-center gap-3 min-w-0 flex-1">
-        {status === 'waiting' || status === 'saving' ? (
+        {status === 'waiting' || status === 'saving' || isUndoing ? (
           <svg className="w-5 h-5 text-indigo-400 animate-spin shrink-0" fill="none" viewBox="0 0 24 24">
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
@@ -217,21 +223,23 @@ export default function QuickSaveToast() {
 
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-slate-100 leading-tight">
-            {status === 'waiting' || status === 'saving'
-              ? 'Saving article…'
-              : status === 'saved'
-                ? (alreadyExisted ? 'Moved to top of saved' : 'Saved to your devices')
-                : status === 'undone'
-                  ? (previousArticle ? 'Restored previous state' : 'Removed')
-                  : 'Save failed'}
+            {isUndoing
+              ? 'Undoing article save…'
+              : status === 'waiting' || status === 'saving'
+                ? 'Saving article…'
+                : status === 'saved'
+                  ? (alreadyExisted ? 'Moved to top of saved' : 'Saved to your devices')
+                  : status === 'undone'
+                    ? (previousArticle ? 'Restored previous state' : 'Removed')
+                    : 'Save failed'}
           </p>
           <p className="text-xs text-slate-400 truncate mt-0.5">
-            {status === 'error' ? errorMessage : (article?.title || '')}
+            {errorMessage || article?.title}
           </p>
-          {(status === 'saved' || status === 'error') && (
+          {status === 'saved' && (
             <button
               type="button"
-              onClick={handleOpenSavedSites}
+              onClick={() => handleUndo(true)}
               className="mt-1 text-xs font-medium text-indigo-300 hover:text-indigo-200 hover:underline"
             >
               Open Saved Sites
@@ -244,7 +252,7 @@ export default function QuickSaveToast() {
         {status === 'saved' && (
           <button
             type="button"
-            onClick={handleUndo}
+            onClick={() => handleUndo()}
             className="px-2.5 py-1 text-xs font-medium text-indigo-300 hover:text-indigo-200 bg-indigo-500/15 hover:bg-indigo-500/25 rounded-lg border border-indigo-500/30 transition-colors"
           >
             Undo
@@ -262,6 +270,7 @@ export default function QuickSaveToast() {
         <button
           type="button"
           onClick={() => closeToast(true)}
+          disabled={isUndoing}
           aria-label="Dismiss"
           className="p-1 text-slate-400 hover:text-white rounded-md transition-colors"
         >

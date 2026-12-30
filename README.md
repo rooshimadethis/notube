@@ -8,7 +8,7 @@
 - **Custom site management**: Add, and long‑press delete sites; persisted with Chrome storage.
 - **Randomized display**: Alternatives shuffle on each load for fresh discovery.
 - **Quick save**: Click the extension icon to save the page as a read-later article.
-- **Saved Sites**: Right-click the extension icon and choose **Open Saved Sites & Account**, or open Saved Sites from the article confirmation. Select **Add current site** to save the current page to that list.
+- **Saved Sites**: Right-click the extension icon and choose **Open Saved Sites & Account**, or choose **Open Saved Sites** in the article confirmation to undo that article save and open the panel. Select **Add current site** to save the current page to that list.
 - **Robust sync logic**: Uses Firestore transactions (via shared library) to keep local and cloud data consistent.
 
 ## 🛠️ Implementation Highlights
