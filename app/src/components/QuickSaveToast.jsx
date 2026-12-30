@@ -139,6 +139,13 @@ export default function QuickSaveToast() {
     }
   };
 
+  const handleOpenSavedSites = () => {
+    clearDismissTimer();
+    sendBackgroundMessage({ action: 'clearBadge' });
+    // Replace the toast directly so its close message cannot close the new panel.
+    postToParent({ type: 'OPEN_NOTUBE_SAVED_SITES' });
+  };
+
   const handleRetry = () => {
     setSaveState('saving');
     setErrorMessage('');
@@ -165,13 +172,21 @@ export default function QuickSaveToast() {
   return (
     <div
       className="w-screen h-screen bg-slate-900 text-slate-50 border border-white/10 rounded-[14px] px-4 py-3 flex items-center justify-between gap-3 select-none"
+      onFocus={clearDismissTimer}
+      onBlur={(event) => {
+        if (status === 'saved' && !event.currentTarget.contains(event.relatedTarget)) {
+          scheduleDismiss(2500);
+        }
+      }}
       onMouseEnter={() => {
         hoveredRef.current = true;
         if (status === 'saved') clearDismissTimer();
       }}
-      onMouseLeave={() => {
+      onMouseLeave={(event) => {
         hoveredRef.current = false;
-        if (status === 'saved') scheduleDismiss(2500);
+        if (status === 'saved' && !event.currentTarget.contains(document.activeElement)) {
+          scheduleDismiss(2500);
+        }
       }}
     >
       <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -213,6 +228,15 @@ export default function QuickSaveToast() {
           <p className="text-xs text-slate-400 truncate mt-0.5">
             {status === 'error' ? errorMessage : (article?.title || '')}
           </p>
+          {(status === 'saved' || status === 'error') && (
+            <button
+              type="button"
+              onClick={handleOpenSavedSites}
+              className="mt-1 text-xs font-medium text-indigo-300 hover:text-indigo-200 hover:underline"
+            >
+              Open Saved Sites
+            </button>
+          )}
         </div>
       </div>
 

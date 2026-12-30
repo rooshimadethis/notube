@@ -193,6 +193,11 @@
       return;
     }
 
+    if (data.type === 'OPEN_NOTUBE_SAVED_SITES' && currentMode === 'quickSave') {
+      openIframe({ mode: 'panel' });
+      return;
+    }
+
     if (data.type === 'CLOSE_NOTUBE_POPUP') {
       closeIframe();
     }

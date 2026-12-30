@@ -48,6 +48,10 @@ function SavedSitesPanel() {
   const { currentUser, logout } = useAuth();
   const longPressTimer = useRef(null);
   const hasInitializedSync = useRef(false);
+  const params = new URLSearchParams(window.location.search);
+  const currentUrl = params.get('currentUrl');
+  const currentTitle = params.get('currentTitle')?.trim() || currentUrl;
+  const siteAlreadySaved = localItems.some(alt => alt.url === currentUrl);
 
   // Initial load from chrome.storage
   useEffect(() => {
@@ -210,14 +214,7 @@ function SavedSitesPanel() {
   };
 
   const handleAddCurrentSite = async () => {
-    const params = new URLSearchParams(window.location.search);
-    const currentUrl = params.get('currentUrl');
-    const currentTitle = params.get('currentTitle');
-
-    if (currentUrl && currentTitle) {
-      // Check if already exists
-      if (localItems.some(alt => alt.url === currentUrl)) return;
-
+    if (storageLoaded && currentUrl && !siteAlreadySaved && !isGenerating) {
       // Set loading state
       setIsGenerating(true);
 
@@ -316,23 +313,6 @@ function SavedSitesPanel() {
       <div className="relative z-10 flex flex-col h-full">
         {/* Header */}
         <header className="mb-8 text-center relative">
-          <button
-            onClick={handleAddCurrentSite}
-            disabled={isGenerating}
-            className="absolute right-0 top-0 p-2 bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            title={isGenerating ? "Generating description..." : "Add current site"}
-          >
-            {isGenerating ? (
-              <svg className="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-              </svg>
-            ) : (
-              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4" />
-              </svg>
-            )}
-          </button>
           <h1 className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-indigo-400 to-violet-400 tracking-tight">
             NoTube
           </h1>
@@ -362,6 +342,17 @@ function SavedSitesPanel() {
             )}
           </div>
         </header>
+
+        {currentUrl && (
+          <button
+            type="button"
+            onClick={handleAddCurrentSite}
+            disabled={!storageLoaded || siteAlreadySaved || isGenerating}
+            className="self-end mb-4 px-3 py-2 text-sm font-medium bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {isGenerating ? 'Adding site…' : siteAlreadySaved ? 'Site already saved' : 'Add current site'}
+          </button>
+        )}
 
         {/* List */}
         <div className="flex-1 overflow-y-auto space-y-4 pb-6 scrollbar-hide">
