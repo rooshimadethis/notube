@@ -242,7 +242,7 @@ export default function QuickSaveToast() {
               onClick={() => handleUndo(true)}
               className="mt-1 text-xs font-medium text-indigo-300 hover:text-indigo-200 hover:underline"
             >
-              Open Saved Sites
+              Open NoTube
             </button>
           )}
         </div>

@@ -34,8 +34,13 @@ async function clearBadge(tabId) {
 chrome.runtime.onInstalled.addListener(async () => {
   await chrome.contextMenus.removeAll();
   chrome.contextMenus.create({
+    id: 'open-notube-articles',
+    title: 'Open Saved Articles',
+    contexts: ['action'],
+  });
+  chrome.contextMenus.create({
     id: 'open-notube',
-    title: 'Open Saved Sites & Account',
+    title: 'Open Saved Sites',
     contexts: ['action'],
   });
   chrome.contextMenus.create({
@@ -63,11 +68,12 @@ chrome.action.onClicked.addListener(async (tab) => {
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   try {
-    if (info.menuItemId === 'open-notube') {
+    if (info.menuItemId === 'open-notube-articles' || info.menuItemId === 'open-notube') {
+      const panelTab = info.menuItemId === 'open-notube-articles' ? 'articles' : 'sites';
       if (tab?.id && isHttpUrl(tab.url)) {
-        await sendToTab(tab.id, { action: 'openPanel' });
+        await sendToTab(tab.id, { action: 'openPanel', tab: panelTab });
       } else {
-        await chrome.tabs.create({ url: chrome.runtime.getURL('app/dist/index.html?mode=panel') });
+        await chrome.tabs.create({ url: chrome.runtime.getURL(`app/dist/index.html?mode=panel&tab=${panelTab}`) });
       }
       return;
     }

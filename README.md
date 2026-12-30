@@ -8,7 +8,8 @@
 - **Custom site management**: Add, and long‑press delete sites; persisted with Chrome storage.
 - **Randomized display**: Alternatives shuffle on each load for fresh discovery.
 - **Quick save**: Click the extension icon to save the page as a read-later article.
-- **Saved Sites**: Right-click the extension icon and choose **Open Saved Sites & Account**, or choose **Open Saved Sites** in the article confirmation to undo that article save and open the panel. Select **Add current site** to save the current page to that list.
+- **Saved Articles**: Right-click the extension icon and choose **Open Saved Articles** (or switch to the **Saved Articles** tab in the panel) to browse articles live-synced from Firestore. Click an article to open it in a new tab and mark it as read, expand the collapsible **Read** list to review or mark items unread, and remove articles with inline undo.
+- **Saved Sites**: Right-click the extension icon and choose **Open Saved Sites**, or choose **Open NoTube** in the article confirmation to undo that article save and open the panel. Select **Add current site** to save the current page to that list.
 - **Robust sync logic**: Uses Firestore transactions (via shared library) to keep local and cloud data consistent.
 
 ## 🛠️ Implementation Highlights

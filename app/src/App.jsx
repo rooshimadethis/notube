@@ -3,6 +3,8 @@ import { generateDescription } from './groqApi';
 import { useAuth } from './contexts/AuthContext';
 import AuthModal from './components/AuthModal';
 import QuickSaveToast from './components/QuickSaveToast';
+import SavedArticlesSection from './components/SavedArticlesSection';
+import { useSavedArticles } from './hooks/useSavedArticles';
 import { saveUserAlternatives, getUserAlternatives, mergeAlternatives, addAlternative, removeAlternative } from './services/firestoreService';
 import { Alternative } from '@rooshi/notube-shared';
 import defaultAlternatives from '@rooshi/notube-shared/default_alternatives.json';
@@ -45,13 +47,57 @@ function SavedSitesPanel() {
   const [syncModal, setSyncModal] = useState({ show: false, localItems: [], cloudItems: [] });
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [storageLoaded, setStorageLoaded] = useState(false);
-  const { currentUser, logout } = useAuth();
+  const [activeTab, setActiveTab] = useState(() =>
+    new URLSearchParams(window.location.search).get('tab') === 'articles' ? 'articles' : 'sites'
+  );
+  const { currentUser, loading: authLoading, logout } = useAuth();
+  const savedArticles = useSavedArticles(currentUser);
+  const tabRefs = useRef({ sites: null, articles: null });
   const longPressTimer = useRef(null);
   const hasInitializedSync = useRef(false);
   const params = new URLSearchParams(window.location.search);
   const currentUrl = params.get('currentUrl');
   const currentTitle = params.get('currentTitle')?.trim() || currentUrl;
   const siteAlreadySaved = localItems.some(alt => alt.url === currentUrl);
+
+  useEffect(() => {
+    const onMessage = (event) => {
+      const data = event.data;
+      if (data?.type === 'NOTUBE_SET_TAB' && (data.tab === 'sites' || data.tab === 'articles')) {
+        setActiveTab(data.tab);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
+  useEffect(() => {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: 'NOTUBE_TAB_CHANGED', tab: activeTab }, '*');
+    }
+  }, [activeTab]);
+
+  const handleTabKeyDown = (event) => {
+    const order = ['sites', 'articles'];
+    const currentIndex = order.indexOf(activeTab);
+    let nextTab = null;
+
+    if (event.key === 'ArrowRight') {
+      nextTab = order[(currentIndex + 1) % order.length];
+    } else if (event.key === 'ArrowLeft') {
+      nextTab = order[(currentIndex - 1 + order.length) % order.length];
+    } else if (event.key === 'Home') {
+      nextTab = order[0];
+    } else if (event.key === 'End') {
+      nextTab = order[order.length - 1];
+    }
+
+    if (nextTab) {
+      event.preventDefault();
+      setActiveTab(nextTab);
+      tabRefs.current[nextTab]?.focus();
+    }
+  };
 
   // Initial load from chrome.storage
   useEffect(() => {
@@ -303,7 +349,7 @@ function SavedSitesPanel() {
   };
 
   return (
-    <div className="w-full h-full bg-slate-900 text-slate-50 p-4 relative overflow-hidden font-sans selection:bg-indigo-500/30">
+    <div className="w-full h-screen bg-slate-900 text-slate-50 p-4 relative overflow-hidden font-sans selection:bg-indigo-500/30">
       {/* Background Gradients */}
       <div className="absolute top-0 left-0 w-full h-full overflow-hidden pointer-events-none">
         <div className="absolute -top-[20%] -left-[10%] w-[70%] h-[40%] bg-indigo-600/20 rounded-full blur-[80px]" />
@@ -312,7 +358,7 @@ function SavedSitesPanel() {
 
       <div className="relative z-10 flex flex-col h-full">
         {/* Header */}
-        <header className="mb-8 text-center relative">
+        <header className="mb-4 text-center relative shrink-0">
           <h1 className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-indigo-400 to-violet-400 tracking-tight">
             NoTube
           </h1>
@@ -323,7 +369,7 @@ function SavedSitesPanel() {
             {currentUser ? (
               <div className="flex items-center space-x-2">
                 <div className="w-8 h-8 rounded-full bg-indigo-500/20 flex items-center justify-center text-indigo-300 text-xs font-bold border border-indigo-500/30">
-                  {currentUser.email.charAt(0).toUpperCase()}
+                  {(currentUser.email?.[0] || 'U').toUpperCase()}
                 </div>
                 <button
                   onClick={logout}
@@ -343,57 +389,129 @@ function SavedSitesPanel() {
           </div>
         </header>
 
-        {currentUrl && (
+        <div
+          role="tablist"
+          aria-label="NoTube sections"
+          onKeyDown={handleTabKeyDown}
+          className="grid grid-cols-2 border-b border-white/10 mb-4 shrink-0"
+        >
           <button
+            ref={(el) => { tabRefs.current.sites = el; }}
             type="button"
-            onClick={handleAddCurrentSite}
-            disabled={!storageLoaded || siteAlreadySaved || isGenerating}
-            className="self-end mb-4 px-3 py-2 text-sm font-medium bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            role="tab"
+            id="tab-sites"
+            aria-selected={activeTab === 'sites'}
+            tabIndex={activeTab === 'sites' ? 0 : -1}
+            onClick={() => setActiveTab('sites')}
+            className="relative py-2.5 px-3 text-sm font-medium text-slate-400 hover:text-slate-200 aria-selected:text-indigo-300 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400 aria-selected:after:content-[''] aria-selected:after:absolute aria-selected:after:inset-x-0 aria-selected:after:bottom-0 aria-selected:after:border-b-2 aria-selected:after:border-indigo-400"
           >
-            {isGenerating ? 'Adding site…' : siteAlreadySaved ? 'Site already saved' : 'Add current site'}
+            Saved Sites
           </button>
-        )}
+          <button
+            ref={(el) => { tabRefs.current.articles = el; }}
+            type="button"
+            role="tab"
+            id="tab-articles"
+            aria-selected={activeTab === 'articles'}
+            tabIndex={activeTab === 'articles' ? 0 : -1}
+            onClick={() => setActiveTab('articles')}
+            className="relative py-2.5 px-3 text-sm font-medium text-slate-400 hover:text-slate-200 aria-selected:text-indigo-300 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400 aria-selected:after:content-[''] aria-selected:after:absolute aria-selected:after:inset-x-0 aria-selected:after:bottom-0 aria-selected:after:border-b-2 aria-selected:after:border-indigo-400 flex items-center justify-center gap-2"
+          >
+            <span>Saved Articles</span>
+            {currentUser && savedArticles.unreadCount > 0 && (
+              <span className="px-1.5 py-0.5 text-[11px] leading-none font-semibold rounded-full bg-indigo-500/20 text-indigo-200 border border-indigo-500/30">
+                {savedArticles.unreadCount}
+              </span>
+            )}
+          </button>
+        </div>
 
-        {/* List */}
-        <div className="flex-1 overflow-y-auto space-y-4 pb-6 scrollbar-hide">
-          {allAlternatives.map((alt, index) => (
-            <a
-              key={alt.title}
-              href={alt.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="group block p-4 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 hover:border-indigo-500/30 transition-all duration-300 ease-out hover:shadow-lg hover:shadow-indigo-500/10 hover:-translate-y-0.5"
-              style={{ animationDelay: `${index * 50}ms` }}
-              onMouseDown={(e) => handleLongPressStart(alt, e)}
-              onMouseUp={handleLongPressEnd}
-              onMouseLeave={handleLongPressEnd}
-              onTouchStart={(e) => handleLongPressStart(alt, e)}
-              onTouchEnd={handleLongPressEnd}
-            >
-              <div className="flex items-start space-x-4">
-                <div className="flex-shrink-0 p-2.5 bg-indigo-500/10 rounded-lg group-hover:bg-indigo-500/20 transition-colors duration-300">
-                  {getIcon(alt.category)}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <h3 className="text-base font-semibold text-slate-100 group-hover:text-indigo-200 transition-colors truncate">
-                    {alt.title}
-                  </h3>
-                  <p className="text-sm text-slate-400 group-hover:text-slate-300 transition-colors line-clamp-2 mt-0.5">
-                    {alt.description}
-                  </p>
-                </div>
-                <div className="self-center opacity-0 group-hover:opacity-100 transition-opacity duration-300">
-                  <svg className="w-5 h-5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
-                  </svg>
-                </div>
-              </div>
-            </a>
-          ))}
+        <div className="flex-1 min-h-0 flex flex-col">
+          <div
+            role="tabpanel"
+            id="panel-sites"
+            aria-labelledby="tab-sites"
+            hidden={activeTab !== 'sites'}
+            className="flex-1 min-h-0 flex flex-col"
+          >
+            {currentUrl && (
+              <button
+                type="button"
+                onClick={handleAddCurrentSite}
+                disabled={!storageLoaded || siteAlreadySaved || isGenerating}
+                className="self-end mb-4 px-3 py-2 text-sm font-medium bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
+              >
+                {isGenerating ? 'Adding site…' : siteAlreadySaved ? 'Site already saved' : 'Add current site'}
+              </button>
+            )}
+
+            {/* List */}
+            <div className="flex-1 overflow-y-auto space-y-4 pb-6 scrollbar-hide">
+              {allAlternatives.map((alt, index) => (
+                <a
+                  key={alt.title}
+                  href={alt.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="group block p-4 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 hover:border-indigo-500/30 transition-all duration-300 ease-out hover:shadow-lg hover:shadow-indigo-500/10 hover:-translate-y-0.5"
+                  style={{ animationDelay: `${index * 50}ms` }}
+                  onMouseDown={(e) => handleLongPressStart(alt, e)}
+                  onMouseUp={handleLongPressEnd}
+                  onMouseLeave={handleLongPressEnd}
+                  onTouchStart={(e) => handleLongPressStart(alt, e)}
+                  onTouchEnd={handleLongPressEnd}
+                >
+                  <div className="flex items-start space-x-4">
+                    <div className="flex-shrink-0 p-2.5 bg-indigo-500/10 rounded-lg group-hover:bg-indigo-500/20 transition-colors duration-300">
+                      {getIcon(alt.category)}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <h3 className="text-base font-semibold text-slate-100 group-hover:text-indigo-200 transition-colors truncate">
+                        {alt.title}
+                      </h3>
+                      <p className="text-sm text-slate-400 group-hover:text-slate-300 transition-colors line-clamp-2 mt-0.5">
+                        {alt.description}
+                      </p>
+                    </div>
+                    <div className="self-center opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+                      <svg className="w-5 h-5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
+                      </svg>
+                    </div>
+                  </div>
+                </a>
+              ))}
+            </div>
+          </div>
+
+          <div
+            role="tabpanel"
+            id="panel-articles"
+            aria-labelledby="tab-articles"
+            hidden={activeTab !== 'articles'}
+            className="flex-1 min-h-0 flex flex-col"
+          >
+            <SavedArticlesSection
+              currentUser={currentUser}
+              authLoading={authLoading}
+              articles={savedArticles.articles}
+              loading={savedArticles.loading}
+              loadError={savedArticles.loadError}
+              isOfflineCache={savedArticles.isOfflineCache}
+              actionError={savedArticles.actionError}
+              lastRemoved={savedArticles.lastRemoved}
+              onSetRead={savedArticles.setArticleRead}
+              onRemove={savedArticles.removeArticle}
+              onUndoRemove={savedArticles.undoRemove}
+              onDismissActionError={savedArticles.dismissActionError}
+              onRetry={savedArticles.retry}
+              onOpenAuth={() => setIsAuthModalOpen(true)}
+            />
+          </div>
         </div>
 
         {/* Footer */}
-        <div className="mt-6 pt-4 border-t border-white/10">
+        <div className="mt-4 pt-4 border-t border-white/10 shrink-0">
           <button
             onClick={() => window.parent.postMessage({ type: 'CLOSE_NOTUBE_POPUP' }, '*')}
             className="w-full py-3 px-4 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl font-medium transition-all duration-200 border border-white/5 hover:border-white/10 flex items-center justify-center space-x-2 group"

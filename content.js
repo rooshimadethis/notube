@@ -4,6 +4,7 @@
 
   let iframe = null;
   let currentMode = null;
+  let currentTab = 'sites';
   let pendingArticle = null;
   let outsideClickHandler = null;
 
@@ -108,10 +109,11 @@
       iframe = null;
     }
     currentMode = null;
+    currentTab = 'sites';
     pendingArticle = null;
   }
 
-  function openIframe({ mode, article = null }) {
+  function openIframe({ mode, article = null, tab = 'sites' }) {
     closeIframe();
 
     currentMode = mode;
@@ -135,6 +137,7 @@
       iframe.style.transition = 'width 0.18s ease, height 0.18s ease';
       iframe.src = `${baseUrl}?mode=quickSave&t=${Date.now()}`;
     } else {
+      currentTab = tab === 'articles' ? 'articles' : 'sites';
       iframe.style.top = '20px';
       iframe.style.right = '20px';
       iframe.style.width = '420px';
@@ -142,7 +145,7 @@
       iframe.style.borderRadius = '15px';
       iframe.style.backgroundColor = '#0f172a';
       iframe.src =
-        `${baseUrl}?mode=panel&t=${Date.now()}` +
+        `${baseUrl}?mode=panel&tab=${currentTab}&t=${Date.now()}` +
         `&currentUrl=${encodeURIComponent(window.location.href)}` +
         `&currentTitle=${encodeURIComponent(document.title)}`;
 
@@ -157,11 +160,26 @@
     document.body.appendChild(iframe);
   }
 
-  function togglePanel() {
+  function togglePanel(requestedTab) {
+    const targetTab = requestedTab === 'articles'
+      ? 'articles'
+      : requestedTab === 'sites'
+        ? 'sites'
+        : null;
+
     if (iframe && currentMode === 'panel') {
-      closeIframe();
+      if (targetTab && targetTab !== currentTab && iframe.contentWindow) {
+        currentTab = targetTab;
+        const targetOrigin = new URL(iframe.src).origin;
+        iframe.contentWindow.postMessage(
+          { type: 'NOTUBE_SET_TAB', tab: targetTab },
+          targetOrigin
+        );
+      } else {
+        closeIframe();
+      }
     } else {
-      openIframe({ mode: 'panel' });
+      openIframe({ mode: 'panel', tab: targetTab || 'sites' });
     }
   }
 
@@ -193,6 +211,11 @@
       return;
     }
 
+    if (data.type === 'NOTUBE_TAB_CHANGED' && (data.tab === 'sites' || data.tab === 'articles')) {
+      currentTab = data.tab;
+      return;
+    }
+
     if (data.type === 'OPEN_NOTUBE_SAVED_SITES' && currentMode === 'quickSave') {
       openIframe({ mode: 'panel' });
       return;
@@ -212,7 +235,7 @@
     }
 
     if (request?.action === 'openPanel') {
-      togglePanel();
+      togglePanel(request.tab);
       sendResponse({ ok: true });
       return false;
     }

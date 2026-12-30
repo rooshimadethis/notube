@@ -1,71 +1,11 @@
-import { doc, setDoc, getDoc, arrayUnion, arrayRemove, runTransaction } from 'firebase/firestore';
+import { doc, setDoc, getDoc, onSnapshot, arrayUnion, arrayRemove, runTransaction } from 'firebase/firestore';
 import { db } from '../firebase';
 import { Alternative } from '@rooshi/notube-shared';
-
-const MAX_SAVED_ARTICLES = 200;
-
-const parseSavedAt = (value) => {
-    if (typeof value === 'string') {
-        const ms = Date.parse(value);
-        if (!Number.isNaN(ms)) return new Date(ms).toISOString();
-    }
-    if (value && typeof value.toDate === 'function') {
-        return value.toDate().toISOString();
-    }
-    return new Date().toISOString();
-};
-
-const normalizeSavedArticle = (data) => {
-    if (!data || typeof data.url !== 'string') return null;
-    const url = data.url.trim();
-    if (!url) return null;
-
-    let fallbackSource = 'Saved';
-    try {
-        fallbackSource = new URL(url).hostname.replace(/^www\./, '') || 'Saved';
-    } catch {
-        // Keep default fallback
-    }
-
-    const title = typeof data.title === 'string' && data.title.trim()
-        ? data.title.trim()
-        : url;
-    const description = typeof data.description === 'string'
-        ? data.description.trim().slice(0, 280)
-        : '';
-    const source = typeof data.source === 'string' && data.source.trim()
-        ? data.source.trim()
-        : fallbackSource;
-    const imageUrl = typeof data.imageUrl === 'string' && data.imageUrl.trim()
-        ? data.imageUrl.trim()
-        : null;
-
-    return {
-        url,
-        title,
-        description,
-        source,
-        imageUrl,
-        savedAt: parseSavedAt(data.savedAt),
-        read: Boolean(data.read),
-    };
-};
-
-const capSavedArticles = (list) => {
-    const unread = [];
-    const read = [];
-    for (const item of list) {
-        if (item.read) {
-            read.push(item);
-        } else {
-            unread.push(item);
-        }
-    }
-    const remainingSlots = Math.max(0, MAX_SAVED_ARTICLES - unread.length);
-    const trimmed = [...unread, ...read.slice(0, remainingSlots)];
-    trimmed.sort((a, b) => Date.parse(b.savedAt) - Date.parse(a.savedAt));
-    return trimmed;
-};
+import {
+    normalizeSavedArticle,
+    parseSavedArticles,
+    capSavedArticles,
+} from '../utils/savedArticles';
 
 /**
  * Validates that an Alternative has all required fields
@@ -216,14 +156,37 @@ export const removeAlternative = async (userId, alternative) => {
     }
 };
 
+export const getSavedArticles = async (userId) => {
+    if (!userId) return [];
+    const docRef = doc(db, 'users', userId);
+    const docSnap = await getDoc(docRef);
+    return docSnap.exists() ? parseSavedArticles(docSnap.data().savedArticles) : [];
+};
+
+export const subscribeToSavedArticles = (userId, onData, onError) => {
+    if (!userId) return () => {};
+    return onSnapshot(
+        doc(db, 'users', userId),
+        (docSnap) => {
+            const items = docSnap.exists() ? parseSavedArticles(docSnap.data().savedArticles) : [];
+            onData(items);
+        },
+        (error) => {
+            console.error('Error watching saved articles:', error);
+            onError?.(error);
+        }
+    );
+};
+
 export const saveArticle = async (userId, articleData) => {
     if (!userId) throw new Error('Must be signed in to save articles');
 
+    const nowIso = new Date().toISOString();
     const normalized = normalizeSavedArticle({
         ...articleData,
-        savedAt: new Date().toISOString(),
+        savedAt: nowIso,
         read: false,
-    });
+    }, { defaultSavedAt: nowIso });
     if (!normalized) {
         throw new Error('Invalid article URL');
     }
@@ -231,10 +194,7 @@ export const saveArticle = async (userId, articleData) => {
     const userDocRef = doc(db, 'users', userId);
     return runTransaction(db, async (transaction) => {
         const docSnap = await transaction.get(userDocRef);
-        const rawExisting = docSnap.exists() ? (docSnap.data().savedArticles || []) : [];
-        const existing = Array.isArray(rawExisting)
-            ? rawExisting.map(normalizeSavedArticle).filter(Boolean)
-            : [];
+        const existing = docSnap.exists() ? parseSavedArticles(docSnap.data().savedArticles) : [];
 
         const previous = existing.find((item) => item.url === normalized.url) || null;
         const filtered = existing.filter((item) => item.url !== normalized.url);
@@ -253,17 +213,41 @@ export const saveArticle = async (userId, articleData) => {
     });
 };
 
+export const setSavedArticleRead = async (userId, url, read) => {
+    if (!userId || !url) return;
+
+    const userDocRef = doc(db, 'users', userId);
+    // Use a transaction so concurrent saves from mobile or another tab survive.
+    await runTransaction(db, async (transaction) => {
+        const docSnap = await transaction.get(userDocRef);
+        const existing = docSnap.exists() ? parseSavedArticles(docSnap.data().savedArticles) : [];
+        let changed = false;
+        const updated = existing.map((item) => {
+            if (item.url === url) {
+                const nextRead = Boolean(read);
+                if (item.read !== nextRead) changed = true;
+                return { ...item, read: nextRead };
+            }
+            return item;
+        });
+        if (!changed) return;
+
+        transaction.set(userDocRef, {
+            savedArticles: updated,
+            lastUpdated: new Date(),
+        }, { merge: true });
+    });
+};
+
 export const removeSavedArticle = async (userId, url) => {
     if (!userId || !url) return;
 
     const userDocRef = doc(db, 'users', userId);
     await runTransaction(db, async (transaction) => {
         const docSnap = await transaction.get(userDocRef);
-        const rawExisting = docSnap.exists() ? (docSnap.data().savedArticles || []) : [];
-        const existing = Array.isArray(rawExisting)
-            ? rawExisting.map(normalizeSavedArticle).filter(Boolean)
-            : [];
+        const existing = docSnap.exists() ? parseSavedArticles(docSnap.data().savedArticles) : [];
         const next = existing.filter((item) => item.url !== url);
+        if (next.length === existing.length) return;
 
         transaction.set(userDocRef, {
             savedArticles: next,
@@ -280,10 +264,7 @@ export const restoreSavedArticle = async (userId, previousArticle) => {
     const userDocRef = doc(db, 'users', userId);
     await runTransaction(db, async (transaction) => {
         const docSnap = await transaction.get(userDocRef);
-        const rawExisting = docSnap.exists() ? (docSnap.data().savedArticles || []) : [];
-        const existing = Array.isArray(rawExisting)
-            ? rawExisting.map(normalizeSavedArticle).filter(Boolean)
-            : [];
+        const existing = docSnap.exists() ? parseSavedArticles(docSnap.data().savedArticles) : [];
         const filtered = existing.filter((item) => item.url !== normalized.url);
         const next = capSavedArticles([normalized, ...filtered]);
 
